@@ -50,6 +50,8 @@ jobs:
           - { name: crash points 2/3, shard: 1/3, tests: chaos/test_crash_points.py }
           - { name: crash points 3/3, shard: 2/3, tests: chaos/test_crash_points.py }
           - { name: storm and network, shard: 0/1, tests: chaos/test_storm.py chaos/test_network.py }
+          - { name: another storm, shard: 0/1, tests: chaos/test_storm.py -k random }
+          - { name: and another, shard: 0/1, tests: chaos/test_storm.py -k random }
     name: chaos, ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

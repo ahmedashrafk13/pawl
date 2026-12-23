@@ -98,7 +98,9 @@ class Process:
 
 
 class Cluster:
-    def __init__(self, tmp: Path, *, planes: int = 1, workers: int = 1, worker_url: str | None = None) -> None:
+    def __init__(
+        self, tmp: Path, *, planes: int = 1, workers: int = 1, worker_url: str | None = None, linger: float = 0
+    ) -> None:
         self.outside = Outside()
         name = uuid.uuid4().hex[:8]
         server = f"postgres://postgres@127.0.0.1:{PG_PORT}"
@@ -132,6 +134,7 @@ class Cluster:
             "CHAOS_OUTSIDE": self.outside.url,
             "PAWL_EFFECTS_DSN": self.shop,
             "PYTHONPATH": str(ROOT),
+            "CHAOS_LINGER": str(linger),
         }
         url = worker_url or ",".join(self.urls)
         self.workers = [

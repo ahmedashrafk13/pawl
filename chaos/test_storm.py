@@ -20,7 +20,7 @@ SECONDS = float(os.environ.get("CHAOS_SECONDS", "15"))
 def test_random_kills_and_severed_connections(cluster, record_property):
     print(f"CHAOS_SEED={SEED}")
     rng = random.Random(SEED)
-    c = cluster(planes=2, workers=3)
+    c = cluster(planes=2, workers=3, linger=1.5)
     kills = cuts = 0
     until = time.monotonic() + SECONDS
     while time.monotonic() < until or len(c.expected) < RUNS:
@@ -41,11 +41,11 @@ def test_random_kills_and_severed_connections(cluster, record_property):
     c.finish(timeout=120)
     attempts = c.attempts()
     print(f"{len(c.expected)} runs, {kills} kills, {cuts} connection cuts, step attempts: {attempts}")
-    assert attempts.get("lost", 0) > 0, "the storm was too mild to prove anything"
+    assert attempts.get("lost", 0) >= 5, "the storm was too mild to prove anything"
 
 
 def test_postgres_crash_and_wal_recovery(cluster):
-    c = cluster(planes=1, workers=2)
+    c = cluster(planes=1, workers=2, linger=1.5)
     # Creating databases writes thousands of files. Flush those, so that what is
     # recovered below is the runs, not the set-up.
     with psycopg.connect(c.admin, autocommit=True) as conn:
@@ -62,7 +62,7 @@ def test_postgres_crash_and_wal_recovery(cluster):
 def test_frozen_worker_wakes_up_after_being_replaced(cluster):
     """A long GC pause, a laptop lid, a live migration: the worker never died, it
     just missed its lease. When it thaws it still believes it owns the step."""
-    c = cluster(workers=2)
+    c = cluster(workers=2, linger=1.5)
     for _ in range(6):
         c.start()
         victim = psutil.Process(c.workers[0].child.pid)
@@ -73,6 +73,7 @@ def test_frozen_worker_wakes_up_after_being_replaced(cluster):
         for p in family:
             p.resume()
     c.finish()
+    assert c.attempts().get("lost", 0) > 0, "it was never frozen in the middle of a step"
 
 
 @pytest.mark.parametrize("point", ["step.executed"])

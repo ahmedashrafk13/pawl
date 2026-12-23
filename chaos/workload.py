@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
+import time
 import urllib.request
 from typing import Any
 
@@ -14,6 +16,13 @@ OUTSIDE = os.environ.get("CHAOS_OUTSIDE", "")
 # Being killed costs an attempt, and here that happens all the time.
 PATIENT = Retry(max_attempts=200, backoff_ms=50, max_backoff_ms=300)
 LEASE = 2_500
+LINGER = float(os.environ.get("CHAOS_LINGER", "0"))
+
+
+def linger() -> None:
+    """Stretches the moment between acting and reporting, where a crash hurts
+    most. Otherwise a fast machine is through it before a random kill can land."""
+    time.sleep(random.uniform(0, LINGER))
 
 
 def call(path: str, body: dict[str, Any] | None = None) -> Any:
@@ -25,11 +34,13 @@ def call(path: str, body: dict[str, Any] | None = None) -> Any:
 @step("chaos.charge", effect="idempotent", retry=PATIENT, lease_ms=LEASE)
 def charge(ctx: StepContext, ref: str) -> str:
     call("/charge", {"key": ctx.idempotency_key, "ref": ref})
+    linger()
     return "charged"
 
 
 @step("chaos.credit", effect="transactional", retry=PATIENT, lease_ms=LEASE)
 def credit(ctx: StepContext, ref: str, amount: int) -> int:
+    linger()  # first, because the row lock on the balance makes everyone else wait
     ctx.tx.execute("INSERT INTO ledger (ref, amount) VALUES (%s, %s)", (ref, amount))
     row = ctx.tx.execute("UPDATE balance SET total = total + %s RETURNING total", (amount,)).fetchone()
     assert row is not None
@@ -45,6 +56,7 @@ def was_sent(ctx: StepContext, ref: str) -> str:
 @step("chaos.email", effect="at_most_once", retry=PATIENT, lease_ms=LEASE, reconcile=was_sent)
 def email(ctx: StepContext, ref: str) -> str:
     call("/email", {"ref": ref})
+    linger()
     return "sent"
 
 
