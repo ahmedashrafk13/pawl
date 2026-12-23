@@ -63,17 +63,35 @@ def test_frozen_worker_wakes_up_after_being_replaced(cluster):
     """A long GC pause, a laptop lid, a live migration: the worker never died, it
     just missed its lease. When it thaws it still believes it owns the step."""
     c = cluster(workers=2, linger=1.5)
-    for _ in range(6):
+    for _ in range(5):
         c.start()
-        victim = psutil.Process(c.workers[0].child.pid)
-        family = [victim, *victim.children(recursive=True)]
+        c.start()
+        family = busy_worker(c)
         for p in family:
             p.suspend()
         time.sleep(3.5)  # longer than every lease
         for p in family:
             p.resume()
     c.finish()
-    assert c.attempts().get("lost", 0) > 0, "it was never frozen in the middle of a step"
+    assert c.attempts().get("lost", 0) >= 5, "it was not frozen in the middle of a step"
+
+
+def busy_worker(c):
+    """Waits until a worker is in the middle of a step. Returns its processes."""
+    deadline = time.monotonic() + 30
+    with psycopg.connect(c.dsn, autocommit=True) as conn:
+        while time.monotonic() < deadline:
+            # Held for a moment already, so it has acted and not yet reported.
+            busy = conn.execute(
+                "SELECT worker FROM step_attempts WHERE ended_at IS NULL AND started_at < now() - interval '150 ms'"
+            ).fetchall()
+            for worker in c.workers:
+                process = psutil.Process(worker.child.pid)
+                family = [process, *process.children(recursive=True)]
+                if any(f"-{p.pid}-" in name for p in family for (name,) in busy):
+                    return family
+            time.sleep(0.02)
+    raise AssertionError("no worker ever got busy")
 
 
 @pytest.mark.parametrize("point", ["step.executed"])
