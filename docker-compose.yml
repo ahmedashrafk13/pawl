@@ -1,0 +1,42 @@
+# docker compose up --build, then open http://localhost:7070
+#
+# The token below is a development default. Set PAWL_API_TOKEN to something
+# secret before exposing this anywhere.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: pawl
+      POSTGRES_DB: pawl
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pawl"]
+      interval: 2s
+      retries: 30
+
+  control-plane:
+    build: { context: ., dockerfile: control-plane/Dockerfile }
+    environment:
+      DATABASE_URL: postgres://postgres:pawl@postgres/pawl
+      PAWL_HOST: 0.0.0.0
+      PAWL_API_TOKEN: ${PAWL_API_TOKEN:-development-token-only}
+    ports: ["127.0.0.1:7070:7070"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., dockerfile: worker/Dockerfile }
+    environment:
+      PAWL_URL: http://control-plane:7070
+      PAWL_API_TOKEN: ${PAWL_API_TOKEN:-development-token-only}
+      PAWL_EFFECTS_DSN: postgres://postgres:pawl@postgres/pawl
+      PAWL_MODEL:
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      OPENAI_BASE_URL:
+    depends_on: [control-plane]
+    restart: unless-stopped
+
+volumes:
+  pgdata:

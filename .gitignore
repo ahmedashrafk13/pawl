@@ -1,0 +1,14 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.pgdata/
+*.egg-info/
+.env
+*.log
+.run/
+.pgdata-*/

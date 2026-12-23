@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Pawl</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <h1><a href="#">Pawl</a></h1>
+  <p id="totals" class="totals" role="status"></p>
+  <button id="start" class="primary">Start a run</button>
+</header>
+<div class="shell">
+  <nav aria-label="Runs">
+    <div class="filter">
+      <label for="status">Show</label>
+      <select id="status">
+        <option value="">all runs</option>
+        <option value="running">running</option>
+        <option value="completed">completed</option>
+        <option value="failed">failed</option>
+        <option value="cancelled">cancelled</option>
+      </select>
+    </div>
+    <ol id="runs"></ol>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<dialog id="dialog"></dialog>
+<div id="toast" role="alert"></div>
+<noscript>The dashboard needs JavaScript. The same data is at /api/runs.</noscript>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
