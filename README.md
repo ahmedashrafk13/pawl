@@ -122,6 +122,14 @@ deterministic. To use a real model, set these before starting:
 | Claude | `PAWL_MODEL=claude-opus-5-6`, `ANTHROPIC_API_KEY` |
 | OpenAI, Azure, vLLM, Ollama | `PAWL_MODEL=openai/NAME`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` (ending in `/v1`) |
 
+Some OpenAI reasoning models accept tools on this endpoint only with
+`OPENAI_REASONING_EFFORT=none`.
+
+Both agents have been run on a live `gpt-6-sol` deployment on Azure. The worker was
+killed in the middle of a model call; another took over, asked for approval and
+refunded the order once. A denied refund, a refund below the approval limit and the
+analyst also ended correctly. That was a check by hand, not a benchmark of the model.
+
 Without Docker you need Node 24, Python 3.11+ and the PostgreSQL 15+ binaries:
 
 ```
@@ -180,8 +188,8 @@ against the current code, so a change that would strand running workflows fails 
 
 ## Limits
 
-The tests and the demo use scripted models. The Claude and OpenAI adapters have not
-been run against a live API yet.
+CI uses scripted models. The OpenAI adapter has been run against a live API, the
+Claude one has not.
 
 One Postgres primary bounds throughput. There is one API token and no
 multi-tenancy. An agent's stored history grows with the square of its length.

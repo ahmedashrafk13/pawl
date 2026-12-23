@@ -35,6 +35,7 @@ services:
       ANTHROPIC_API_KEY:
       OPENAI_API_KEY:
       OPENAI_BASE_URL:
+      OPENAI_REASONING_EFFORT:
     depends_on: [control-plane]
     restart: unless-stopped
 

@@ -77,6 +77,15 @@ def test_a_tool_call_round_trip(server):
     ]
 
 
+def test_reasoning_effort_is_sent_only_when_asked_for(server, monkeypatch):
+    server.replies = [answer(content="a"), answer(content="b")]
+    monkeypatch.delenv("OPENAI_REASONING_EFFORT", raising=False)
+    ask([{"role": "user", "content": "x"}])
+    monkeypatch.setenv("OPENAI_REASONING_EFFORT", "none")
+    ask([{"role": "user", "content": "x"}])
+    assert [body.get("reasoning_effort") for _, _, body in server.requests] == [None, "none"]
+
+
 @pytest.mark.parametrize(
     ("reply", "stop"),
     [

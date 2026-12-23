@@ -121,6 +121,10 @@ async def _openai(
         "messages": [{"role": "system", "content": system}, *_to_openai(messages)],
         "max_completion_tokens": max_tokens,
     }
+    if effort := os.environ.get("OPENAI_REASONING_EFFORT"):
+        # Only on request: many compatible servers do not know the field, and some
+        # OpenAI models take tools on this endpoint only when it is "none".
+        body["reasoning_effort"] = effort
     if tools:
         body["tools"] = [
             {
