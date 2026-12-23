@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -18,6 +19,7 @@ class Outside:
         self.charge_requests: Counter[str] = Counter()  # every request, duplicates included
         self.charges: dict[str, str] = {}  # what was actually charged, by idempotency key
         self.emails: Counter[str] = Counter()  # no deduplication at all, like real mail
+        self.mail_log: list[tuple[float, str, str]] = []  # when, which email, what happened
         self.naive: Counter[str] = Counter()
         outside = self
 
@@ -34,6 +36,7 @@ class Outside:
             def do_GET(self) -> None:
                 ref = self.path.removeprefix("/email/")
                 with outside.lock:
+                    outside.mail_log.append((time.monotonic(), ref, f"probed: {outside.emails[ref]} sent"))
                     self.answer({"sent": outside.emails[ref]})
 
             def do_POST(self) -> None:
@@ -44,6 +47,7 @@ class Outside:
                         outside.charges.setdefault(body["key"], body["ref"])
                     elif self.path == "/email":
                         outside.emails[body["ref"]] += 1
+                        outside.mail_log.append((time.monotonic(), body["ref"], f"sent by attempt {body['attempt']}"))
                     elif self.path == "/naive":
                         outside.naive[body["ref"]] += 1
                 self.answer({"ok": True})

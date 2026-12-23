@@ -55,7 +55,7 @@ def was_sent(ctx: StepContext, ref: str) -> str:
 
 @step("chaos.email", effect="at_most_once", retry=PATIENT, lease_ms=LEASE, reconcile=was_sent)
 def email(ctx: StepContext, ref: str) -> str:
-    call("/email", {"ref": ref})
+    call("/email", {"ref": ref, "attempt": ctx.attempt})
     linger()
     return "sent"
 

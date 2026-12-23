@@ -221,7 +221,9 @@ class Cluster:
         refs = {e["ref"]: e["paid"][1] for e in self.expected.values()}
         out = self.outside
         assert sorted(out.charges.values()) == sorted(refs), "each customer is charged exactly once"
-        assert out.emails == dict.fromkeys(refs, 1), "each email is sent exactly once"
+        doubled = {ref for ref, count in out.emails.items() if count > 1}
+        story = [(round(when, 2), what) for when, ref, what in out.mail_log if ref in doubled]
+        assert out.emails == dict.fromkeys(refs, 1), f"each email is sent exactly once: {story}"
         with psycopg.connect(self.shop) as conn:
             ledger = conn.execute("SELECT ref, amount FROM ledger ORDER BY ref").fetchall()
             total = conn.execute("SELECT total FROM balance").fetchone()
