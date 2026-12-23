@@ -1,8 +1,10 @@
 # Pawl
 
+[![ci](https://github.com/ahmedashrafk13/pawl/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmedashrafk13/pawl/actions/workflows/ci.yml)
+
 A durable runtime for AI agents. Kill any process at any moment, and the agent
-carries on from where it was, without paying for the same model call twice or
-refunding the same customer twice.
+carries on from where it was, without repeating a finished model call or refunding
+the same customer twice.
 
 The control plane is TypeScript, the workers are Python, and Postgres is the only
 thing that holds state. A pawl is the catch that stops a ratchet from slipping back.
@@ -68,7 +70,7 @@ radius. They write down everything that was done to them.
 | Test | What happens | Result |
 |---|---|---|
 | Crash points | Control plane or worker killed just before or after each commit, and between acting and reporting | 38 of 38 recover to the exact expected result |
-| Storm | 25 runs on 2 control planes and 3 workers, with 17 random kills and 5 mass disconnects from the database | Every charge, credit and email happened once |
+| Storm, three seeds | 120 runs on 2 control planes and 3 workers, with 138 random kills and 21 mass disconnects from the database | Every charge, credit and email happened once |
 | Postgres crash | Immediate shutdown under load, twice, then recovery from the write-ahead log | Nothing lost, nothing doubled |
 | Frozen worker | Suspended past its lease, replaced, then woken while it still believes it owns the step | Its late reports are refused |
 | Lossy network | 65 responses cut off after the server had acted on the request | No attempt wasted, no worker down |
@@ -76,24 +78,29 @@ radius. They write down everything that was done to them.
 
 After each scenario the event log is checked in SQL for gaps and double outcomes,
 and every finished history is replayed and must end the same way. These are the
-results of one local run. The storm prints its seed so a failure can be repeated.
+results of one CI run, and every push runs it all again. The storm prints its seed
+so its schedule can be repeated.
+
+**It found a real bug.** A worker frozen while it was being handed a step could wake
+up and act on a lease that had ended long before, when a probe had already said "not
+sent" and another worker had sent the email. In 30 runs of the frozen-worker test, 7
+sent an email twice. Workers now confirm the lease before starting such a step, and
+the same 30 runs pass.
 
 Replay has its own property test: 250 random concurrent programs per run, each
 replayed in random slices and required to issue identical commands.
 
 ## What it costs
 
-Every step is several committed transactions. Measured with `python -m bench.bench`
-on a four-core laptop (i5-8265U, Windows) whose CPU was already full with other
-work, so the benchmark's processes ran at raised priority. At normal priority the
-same laptop managed 27 steps per second.
+Every step is several committed transactions. Measured in CI with
+`python -m bench.bench`, three times in a row on a shared two-thread GitHub runner:
 
 | | |
 |---|---|
-| Overhead per step, median | 33 to 35 ms |
-| Overhead per step, 95th percentile | 57 to 75 ms |
-| Throughput, 2 workers | 64 to 75 steps per second |
-| Rebuilding a 1,000-step run from scratch | 41 to 57 ms |
+| Overhead per step, median | 14 ms |
+| Overhead per step, 95th percentile | 31 to 109 ms |
+| Throughput, 2 workers | 50 to 94 steps per second |
+| Rebuilding a 1,000-step run from scratch | 9 ms |
 
 A model call takes seconds, so an agent does not notice. A high-volume pipeline of
 tiny steps would, and should use something else.
@@ -172,6 +179,9 @@ python -m bench.bench                                # the numbers above, on you
 against the current code, so a change that would strand running workflows fails in CI.
 
 ## Limits
+
+The tests and the demo use scripted models. The Claude and OpenAI adapters have not
+been run against a live API yet.
 
 One Postgres primary bounds throughput. There is one API token and no
 multi-tenancy. An agent's stored history grows with the square of its length.
