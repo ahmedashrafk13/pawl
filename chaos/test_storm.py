@@ -66,9 +66,7 @@ def test_frozen_worker_wakes_up_after_being_replaced(cluster):
     for _ in range(5):
         c.start()
         c.start()
-        family = busy_worker(c)
-        for p in family:
-            p.suspend()
+        family = freeze_a_busy_worker(c)
         time.sleep(3.5)  # longer than every lease
         for p in family:
             p.resume()
@@ -76,22 +74,39 @@ def test_frozen_worker_wakes_up_after_being_replaced(cluster):
     assert c.attempts().get("lost", 0) >= 5, "it was not frozen in the middle of a step"
 
 
-def busy_worker(c):
-    """Waits until a worker is in the middle of a step. Returns its processes."""
-    deadline = time.monotonic() + 30
+def freeze_a_busy_worker(c):
+    """Suspends a worker that has acted and not yet reported. Returns its processes.
+
+    Work keeps being handed to it while it is frozen, because its polls are still
+    open. Those answers wait in a socket buffer until it wakes up.
+    """
+    deadline = time.monotonic() + 60
     with psycopg.connect(c.dsn, autocommit=True) as conn:
-        while time.monotonic() < deadline:
-            # Held for a moment already, so it has acted and not yet reported.
-            busy = conn.execute(
-                "SELECT worker FROM step_attempts WHERE ended_at IS NULL AND started_at < now() - interval '150 ms'"
+
+        def open_steps(family):
+            """Ages, in seconds, of the steps this worker holds."""
+            rows = conn.execute(
+                "SELECT worker, extract(epoch FROM clock_timestamp() - started_at)::float"
+                " FROM step_attempts WHERE ended_at IS NULL"
             ).fetchall()
+            return [age for name, age in rows if any(f"-{p.pid}-" in name for p in family)]
+
+        while time.monotonic() < deadline:
             for worker in c.workers:
                 process = psutil.Process(worker.child.pid)
                 family = [process, *process.children(recursive=True)]
-                if any(f"-{p.pid}-" in name for p in family for (name,) in busy):
+                if max(open_steps(family), default=0) < 0.15:
+                    continue
+                for p in family:
+                    p.suspend()
+                # A step claimed this instant may be on the brink of acting. That
+                # is the one gap docs/exactly-once.md says nobody can close.
+                if min(open_steps(family)) > 0.1:
                     return family
+                for p in family:
+                    p.resume()
             time.sleep(0.02)
-    raise AssertionError("no worker ever got busy")
+    raise AssertionError("no worker was ever busy")
 
 
 @pytest.mark.parametrize("point", ["step.executed"])
