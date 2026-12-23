@@ -48,10 +48,11 @@ been raised after the effect. Raise `NotExecuted` to state that it is safe.
 
 **Caveat.** A probe answers "has it happened?", which is not the same as "will it
 still happen?". A worker frozen at exactly the wrong moment, after its last check
-and before its request leaves, could act after the probe has said no. Workers
-drop steps when their own lease clock runs out, which shrinks this window to a
-pause in the middle of a single call. It cannot be closed without help from the
-remote side. If you can choose, choose `idempotent`.
+and before its request leaves, could act after the probe has said no. Workers confirm
+the lease with the control plane before they start such a step, check it again on
+their own clock right before the call, and drop the step when it runs out. That
+shrinks the window to a pause in the middle of a single call. It cannot be closed
+without help from the remote side. If you can choose, choose `idempotent`.
 
 ## How it is tested
 

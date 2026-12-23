@@ -1,14 +1,16 @@
 """The worker's side of the protocol, against a scripted control plane."""
 
 import asyncio
+import contextlib
 import json
 
 import httpx
+import pytest
 from fakes import FakeServer
 
-from pawl import step, workflow
+from pawl import StepContext, step, workflow
 from pawl.replay import WorkflowRun
-from pawl.worker import Worker
+from pawl.worker import LeaseLost, Worker
 
 
 @step("wt.add", effect="none")
@@ -80,3 +82,61 @@ def test_a_cached_run_that_is_ahead_skips_what_it_has_seen():
     deliver(handler, events, from_seq=3, cached=ahead)
     assert requests == ["POST"], "no need to fetch the whole history again"
     assert ahead.applied_seq == len(events)
+
+
+sent = []
+
+
+def was_sent(ctx):
+    return "found"
+
+
+@step("wt.email", effect="at_most_once", reconcile=was_sent)
+def email(ctx):
+    sent.append(ctx.attempt)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reports"),
+    [
+        (httpx.Response(200, json={}), ["heartbeat", "complete"]),
+        # Frozen between being given the step and starting it.
+        (httpx.Response(409, json={"error": "stale_lease"}), ["heartbeat", "fail"]),
+        (httpx.Response(409, json={"error": "cancelled"}), ["heartbeat"]),
+    ],
+)
+def test_an_unrepeatable_step_confirms_its_lease_before_acting(answer, reports):
+    seen = []
+    sent.clear()
+
+    def handler(request):
+        seen.append(request.url.path.rsplit("/", 1)[1])
+        return answer if seen[-1] == "heartbeat" else httpx.Response(200, json={})
+
+    async def main():
+        worker = Worker("http://one", workflows=[], steps=[email])
+        worker._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        lease = {"token": "t", "run_id": "r", "cmd_id": 1, "name": "wt.email", "attempt": 1, "mode": "execute"}
+        times = {"lease_ms": 60_000, "timeout_ms": 60_000, "expires_in_ms": 60_000}
+        with contextlib.suppress(LeaseLost):
+            await worker._run_step(
+                {**lease, **times, "effect": "at_most_once", "input": "{}", "idempotency_key": "r:1"}
+            )
+
+    asyncio.run(main())
+    assert seen == reports
+    assert sent == ([1] if "complete" in reports else [])
+
+
+def test_an_expired_lease_stops_the_action_but_never_speaks_for_a_probe():
+    """A probe that said "not executed" here would get the email sent twice."""
+    sent.clear()
+
+    async def call(mode):
+        worker = Worker("http://one", workflows=[], steps=[email])
+        ctx = StepContext(run_id="r", step_id=1, name="wt.email", attempt=1, idempotency_key="r:1")
+        return await worker._call(email, ctx, {"input": "{}", "effect": "at_most_once", "mode": mode}, expires=0.0)
+
+    outcome, body = asyncio.run(call("execute"))
+    assert (outcome, body["error"]["type"], body["error"]["retryable"], sent) == ("fail", "NotExecuted", True, [])
+    assert asyncio.run(call("reconcile")) == ("complete", {"result": '"found"'})

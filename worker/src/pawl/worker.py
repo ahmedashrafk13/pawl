@@ -9,6 +9,7 @@ import logging
 import os
 import signal
 import socket
+import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Iterable
@@ -192,8 +193,24 @@ class Worker:
             attempt=lease["attempt"],
             idempotency_key=lease["idempotency_key"],
         )
-        work = asyncio.ensure_future(self._call(self.steps[lease["name"]], ctx, lease))
-        beat = asyncio.ensure_future(self._heartbeat(base, lease))
+        clock = asyncio.get_running_loop().time
+        expires = clock() + lease["expires_in_ms"] / 1000
+        if lease["effect"] == "at_most_once" and lease["mode"] == "execute":
+            # The answer to our poll may have sat in a socket buffer while this
+            # process was frozen, so the lease can be long gone. For a tool that
+            # must not run twice, make sure before acting.
+            expires = clock() + lease["lease_ms"] / 1000
+            try:
+                await self._post(f"{base}/heartbeat", {})
+            except LeaseLost as exc:
+                if exc.code != "cancelled":
+                    # We know something the control plane does not: it never ran.
+                    await self._post(
+                        f"{base}/fail", _error(NotExecuted("lease ended before the start"), retryable=True)
+                    )
+                raise
+        work = asyncio.ensure_future(self._call(self.steps[lease["name"]], ctx, lease, expires))
+        beat = asyncio.ensure_future(self._heartbeat(base, lease, expires))
         try:
             await asyncio.wait({work, beat}, timeout=lease["timeout_ms"] / 1000, return_when=asyncio.FIRST_COMPLETED)
             if not work.done():
@@ -210,7 +227,7 @@ class Worker:
         await self._post(f"{base}/{outcome}", body)
         fault("step.reported")
 
-    async def _heartbeat(self, base: str, lease: dict[str, Any]) -> None:
+    async def _heartbeat(self, base: str, lease: dict[str, Any], expires: float) -> None:
         """Keeps the lease alive. Returns when the step should be abandoned.
 
         The worker holds itself to the lease by its own clock. If heartbeats stop
@@ -222,7 +239,6 @@ class Worker:
         # it finish; the late report settles the question.
         keep_going = lease["effect"] == "at_most_once" and self.steps[lease["name"]].reconcile is None
         clock = asyncio.get_running_loop().time
-        expires = clock() + lease["expires_in_ms"] / 1000
         try:
             while True:
                 await asyncio.sleep(max(0.0, min(lease["lease_ms"] / 3000, expires - clock())))
@@ -238,7 +254,9 @@ class Worker:
                 return
         await asyncio.Event().wait()
 
-    async def _call(self, step: StepDef, ctx: StepContext, lease: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    async def _call(
+        self, step: StepDef, ctx: StepContext, lease: dict[str, Any], expires: float
+    ) -> tuple[str, dict[str, Any]]:
         """Runs a step function. Returns (endpoint, body) to report."""
         try:
             try:
@@ -248,6 +266,17 @@ class Worker:
             probing = lease["mode"] == "reconcile"
             fn = step.reconcile if probing else step.fn
             assert fn is not None
+
+            def last_check() -> None:
+                # Not for probes: a late probe is harmless, and "not executed" from
+                # one would be a claim about the original call.
+                if lease["effect"] == "at_most_once" and not probing and time.monotonic() >= expires:
+                    raise NotExecuted("lease ended before the start")
+
+            def in_worker_thread() -> Any:
+                last_check()
+                return fn(ctx, **args)
+
             if step.effect == "transactional":
                 from . import effects
 
@@ -260,9 +289,10 @@ class Worker:
 
                 result = await self._in_thread(lambda: effects.run_once(dsn, ctx.idempotency_key, in_transaction))
             elif inspect.iscoroutinefunction(fn):
+                last_check()
                 result = await fn(ctx, **args)
             else:
-                result = await self._in_thread(lambda: fn(ctx, **args))
+                result = await self._in_thread(in_worker_thread)
             return "complete", {"result": dumps(result)}
         except NotExecuted as exc:
             if lease["mode"] == "reconcile":
