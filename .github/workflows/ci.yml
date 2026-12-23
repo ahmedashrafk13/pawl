@@ -64,6 +64,20 @@ jobs:
       - run: python -m pytest -c chaos/pytest.ini -s ${{ matrix.tests }}
         env: { CHAOS_SHARD: "${{ matrix.shard }}", CHAOS_RUNS: "40", CHAOS_SECONDS: "30" }
 
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: control-plane/package-lock.json }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: worker/pyproject.toml }
+      - run: npm ci --prefix control-plane
+      - run: pip install -e worker
+      - run: python scripts/dev_db.py start
+      - run: for i in 1 2 3; do python -m bench.bench --runs 200; done
+
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 20
